@@ -1,0 +1,40 @@
+name: Refresh contribution artwork
+on:
+  schedule:
+    - cron: '23 17 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/activity.mjs', '.github/workflows/activity.yml']
+
+permissions:
+  contents: write
+
+concurrency: profile-artwork
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Draw the calendar and update only the activity branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api graphql -f query='query { user(login:"kuntisa-dev") {
+            contributionsCollection { contributionCalendar {
+              weeks { contributionDays { date contributionCount contributionLevel } }
+            } }
+          } }' --jq '.data.user.contributionsCollection.contributionCalendar' |
+            node .github/activity.mjs > activity.svg
+          path="repos/$GITHUB_REPOSITORY/contents/activity.svg"
+          sha=$(gh api "$path?ref=activity" --jq '.sha')
+          if [ "$sha" != "$(git hash-object activity.svg)" ]; then
+            gh api --method PUT "$path" -f branch=activity -f sha="$sha" \
+              -f message="Refresh public contribution calendar" \
+              -f content="$(base64 -w0 activity.svg)" --silent
+          fi
